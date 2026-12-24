@@ -1,92 +1,30 @@
 # Workout Planner Configuration Template
 # Copy this file to ~/configs/workout-config.yaml and customize for your needs
 
-# Your primary fitness goals
-goals:
-  - Build upper body strength
-  - Improve core stability
-  - Increase overall conditioning
-
-# Physical constraints or limitations to consider
-constraints:
-  - 30-45 min sessions
-  - Training at home
-  # Add any injuries or limitations here, e.g.:
-  # - Lower back sensitivity
-  # - Shoulder mobility issues
-
-# Equipment you have available
-available_equipment:
-  - Dumbbells (5-50 lbs)
-  - Pull-up bar
-  - Resistance bands
-  # Add your equipment here, e.g.:
-  # - Barbell with plates
-  # - Kettlebells
-  # - Bench
-  # - Squat rack
-
-# Training preferences
 preferences:
-  # Training split: full_body, upper_lower, push_pull_legs, or custom
-  split: push_pull_legs
-
-  # How many days per week you want to train
+  # Workouts per week. Used only to score the "Planned workout" question; set
+  # targets decide what gets published.
   frequency_per_week: 4
 
-  # Days you never train on (default: none). No workout is generated on these
+  # Days you never train on (default: none). No workout is published on these
   # days, and they aren't reported as missed. Valid names: monday, tuesday,
   # wednesday, thursday, friday, saturday, sunday (case-insensitive).
   # rest_days:
   #   - sunday
 
-  # Training style: strength, hypertrophy, endurance, or mixed
-  style: mixed
+# Everything below is optional. The defaults, with an explanation of each
+# setting, are in workout_planner/default_volume.yaml.
 
-  # Preferred rep ranges
-  rep_ranges:
-    strength: 3-6
-    hypertrophy: 8-12
-    endurance: 15-20
+# Override single settings:
+# volume:
+#   targets:
+#     back: 10
+#   target_max: 14
+#   session_sets: 12
 
-# Claude API settings
-api:
-  # Claude model to use for workout generation
-  # Options: claude-3-5-sonnet-20240620, claude-haiku-4-5-20251001, claude-opus-4-20250514
-  # Haiku is fastest and cheapest, Sonnet is balanced, Opus is most capable
-  model: claude-haiku-4-5-20251001
-
-# Current status and notes (update this periodically)
-current_status:
-  last_updated: "2026-02-22"
-  notes: |
-    Starting fresh with workout planning automation.
-    Focus on building consistent training habits.
-
-  # Recent achievements or milestones
-  recent_progress:
-    - Established baseline strength levels
-
-  # Things to focus on
-  focus_areas:
-    - Form and technique
-    - Progressive overload
-    - Recovery management
-
-# Optional: Specific exercise preferences
-exercise_preferences:
-  # Exercises you particularly enjoy
-  favorite_exercises:
-    - Pull-ups
-    - Dumbbell bench press
-    - Deadlifts
-
-  # Exercises to avoid (if any)
-  avoid_exercises:
-    # - Exercises that cause pain or discomfort
-
-  # Exercise variations you prefer
-  variations:
-    squats: goblet squats, split squats
-    presses: dumbbell press, overhead press
-    rows: bent-over rows, single-arm rows
+# Replace the whole exercise list (only these exercises will be used):
+# exercises:
+#   - name: Single-arm row
+#     credits: {back: 1, arms: 0.5}
+#     reps: [10, 15]
+#     load: 45

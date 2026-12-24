@@ -1,58 +1,62 @@
 # Workout Planner
 
-AI-powered strength workout planner that integrates with Google Tasks.
+Tracks challenging sets per muscle group per week, and publishes workouts for
+the groups furthest behind as Google Tasks. No LLM or API key is involved.
 
-## Features
+## How it works
 
-- Generates personalized daily workout plans using Claude API
-- Tracks workout history and completion status
-- Integrates with Google Tasks for task management
-- Considers user goals, constraints, and equipment availability
+`workout-planner generate` runs daily and:
+
+1. Logs the sets of workout tasks checked off since the last run to
+   `~/data/workout/sets.jsonl`.
+2. Reports yesterday to the tactical server: "Planned workout" under Heart Care,
+   and one row per muscle group under Muscle Volume. A group gets full credit at
+   its 7-day target and partial credit from half of it. A logged workout also gives
+   full credit for Strength training, and for Back exercises if it had back or
+   core sets.
+3. Picks exercises for up to three groups that are furthest below target,
+   skipping groups trained yesterday or today.
+4. Creates today's task, or refreshes the open one if you skipped it. On
+   a rest day, an open workout moves to the next training day instead.
+
+## Logging a workout
+
+Check the task off to credit every set in it. Before checking it off, edit a line
+if you did fewer sets or used another weight, and fill in `last-set reps` if you
+want the exercise to progress:
+
+```
+- Single-arm row | 45 lb | 10-15 reps | sets: 4 | last-set reps: 15
+```
+
+- Logging the top of the rep range adds 5 lb next time, up to 55 lb. Exercises
+  that can't get heavier switch to their `harder` variation, if they have one.
+- Edits to a checked-off task are still picked up for 14 days.
+- Deleting a task credits nothing.
+- An open task you have edited is never rewritten. Move its due date ahead to
+  postpone it; nothing else is published until then.
+
+A group's target rises by 2 after two consecutive Monday-Sunday weeks on target,
+up to 12.
 
 ## Configuration
 
-Create `~/configs/workout-config.yaml` with your workout preferences.
-
-### Rest days and postponed workouts
-
-- Set `preferences.rest_days` (e.g. `[sunday]`) to skip those days. On a rest
-  day no workout is generated and the Claude API isn't called. A rest day is
-  never reported to the tactical server as missed, and the weekly on-track
-  check only counts remaining training days.
-- To postpone a workout, move its task's due date up to 7 days ahead. Until that
-  day, the open task blocks a new workout and the days in between are reported
-  as not completed.
+Copy `workout-config.yaml.template` to `~/configs/workout-config.yaml`. Targets
+and exercises have defaults in `workout_planner/default_volume.yaml`.
 
 ## Usage
 
 ```bash
+workout-planner generate --dry-run  # read real tasks, change nothing
 workout-planner generate
+workout-planner history --days 14
 ```
 
-## Setup Instructions
+Google credentials are shared with task-tools: `~/secrets/google/client_secrets.json`
+and `~/secrets/google/refresh.json`.
 
-### 1. Create Configuration File
+## Tests
 
 ```bash
-# Copy the template
-mkdir -p ~/configs
-cp /data/andrew/dev/anix/sources/workout-planner/workout-config.yaml.template \
-   ~/configs/workout-config.yaml
-
-# Edit with your preferences
-vim ~/configs/workout-config.yaml
+python -m unittest discover -s tests
 ```
-
-### 2. Store Claude API Key
-
-```bash
-mkdir -p ~/secrets/claude
-echo "your-anthropic-api-key" > ~/secrets/claude/api_key.txt
-chmod 600 ~/secrets/claude/api_key.txt
-```
-
-### 3. Verify Google Credentials
-
-Ensure these files exist (they should already be configured for task-tools):
-- `~/secrets/google/client_secret.json`
-- `~/secrets/google/refresh_token.json`

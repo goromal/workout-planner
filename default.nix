@@ -4,7 +4,6 @@
   lib,
   click,
   pyyaml,
-  anthropic,
   easy-google-auth
 }:
 buildPythonPackage rec {
@@ -16,7 +15,6 @@ buildPythonPackage rec {
   propagatedBuildInputs = [
     pyyaml
     click
-    anthropic
     easy-google-auth
   ];
   doCheck = false;
