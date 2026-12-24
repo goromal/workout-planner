@@ -83,7 +83,8 @@ def sync_sessions(task_checker, ledger, settings, today, save):
 def planned_workout_level(config, sessions, settings, day, rest_days):
     """Credit for the "Planned workout" question on a day."""
     monday = day - timedelta(days=day.weekday())
-    done = [s["date"] for s in sessions if monday.isoformat() <= s["date"] <= day.isoformat()]
+    # Days trained, so two tasks on one day count once
+    done = {s["date"] for s in sessions if monday.isoformat() <= s["date"] <= day.isoformat()}
     frequency = (config.get("preferences") or {}).get("frequency_per_week", 4)
     targets = volume.current_targets(sessions, settings, day)
     totals = volume.rolling_volume(sessions, targets, day)

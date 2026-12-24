@@ -220,6 +220,13 @@ class TestGenerate(unittest.TestCase):
         self.assertEqual(self.reports()["Heart Care"], {"Strength training": 2})
         self.assertNotIn("Back Care", self.reports())
 
+    def test_several_workouts_in_a_day_count_as_one_session(self):
+        for _ in range(4):
+            task = self.api.add(MONDAY, "- Goblet squat | 45 lb | sets: 1")
+            self.api.complete(task, MONDAY)
+        self.run_cli(MONDAY + timedelta(days=2), "generate")
+        self.assertEqual(self.reports()["Heart Care"], {"Planned workout": 1})
+
     def test_api_error_fails_without_publishing(self):
         self.api.error = RuntimeError("503")
         self.assertIn("503", self.run_cli(MONDAY, "generate", ok=False))
