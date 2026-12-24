@@ -1,25 +1,17 @@
-"""
-Tests for the `generate` command's rest-day, reporting, and weekly-target flow.
+"""End-to-end `generate` tests against an in-memory Google Tasks service."""
 
-Claude, Google Tasks, and the tactical server are replaced with mocks, and the
-clock is fixed, so these run without network access or credentials.
-"""
-
+import json
 import os
 import sys
 import tempfile
 import types
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 import yaml
 
-# cli imports planner and task_checker, which import these at module level.
-# Stand-ins let the tests run where they aren't installed.
-_anthropic = types.ModuleType("anthropic")
-_anthropic.Anthropic = mock.MagicMock
-sys.modules.setdefault("anthropic", _anthropic)
+# Stand-ins let the tests run where easy_google_auth isn't installed.
 _ega = types.ModuleType("easy_google_auth")
 _ega_auth = types.ModuleType("easy_google_auth.auth")
 _ega_auth.getRateLimitedGoogleService = mock.MagicMock()
@@ -30,180 +22,185 @@ sys.modules.setdefault("easy_google_auth.auth", _ega_auth)
 from click.testing import CliRunner  # noqa: E402
 
 from workout_planner import cli  # noqa: E402
-from workout_planner.task_checker import TaskChecker  # noqa: E402
 
-SATURDAY = datetime(2026, 11, 21, 5, 30)
-SUNDAY = datetime(2026, 11, 22, 5, 30)
 MONDAY = datetime(2026, 11, 23, 5, 30)
+TUESDAY = MONDAY + timedelta(days=1)
+SUNDAY = MONDAY - timedelta(days=1)
 
 
-def _fixed_datetime(now):
-    class FixedDatetime(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return now
+class FakeTasks:
+    """The subset of the Google Tasks API the planner uses."""
 
-    return FixedDatetime
+    def __init__(self):
+        self.items = []
+        self.writes = 0
+        self.error = None
+
+    def tasks(self):
+        return self
+
+    def _result(self, value):
+        request = mock.MagicMock()
+        request.execute.side_effect = self.error
+        request.execute.return_value = value
+        return request
+
+    def list(self, showCompleted, dueMin=None, completedMin=None, pageToken=None, **_):
+        items = [
+            i for i in self.items
+            if (showCompleted or i["status"] != "completed")
+            and (dueMin is None or i["due"] >= dueMin)
+            and (completedMin is None or i.get("completed", "") >= completedMin)
+        ]
+        # One item per page, to exercise paging
+        page = int(pageToken or 0)
+        result = {"items": [dict(i) for i in items[page:page + 1]]}
+        if page + 1 < len(items):
+            result["nextPageToken"] = str(page + 1)
+        return self._result(result)
+
+    def insert(self, tasklist, body):
+        self.writes += 1
+        self.items.append({**body, "id": f"task{len(self.items)}"})
+        return self._result(self.items[-1])
+
+    def patch(self, tasklist, task, body):
+        self.writes += 1
+        item = next(i for i in self.items if i["id"] == task)
+        item.update(body)
+        return self._result(item)
+
+    def add(self, day, notes="", title="P0: Workout: Test"):
+        self.insert(None, {"title": title, "notes": notes, "status": "needsAction",
+                           "due": f"{day.date()}T00:00:00.000Z"})
+        self.writes = 0
+        return self.items[-1]
+
+    def complete(self, item, local_time):
+        done = local_time.astimezone(timezone.utc)
+        item.update(status="completed", completed=done.strftime("%Y-%m-%dT%H:%M:%S.000Z"))
 
 
 class TestGenerate(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.api_key_file = os.path.join(self.tmp.name, "api_key.txt")
-        with open(self.api_key_file, "w") as f:
-            f.write("test-key")
-        self.config_file = os.path.join(self.tmp.name, "config.yaml")
-        self.history_file = os.path.join(self.tmp.name, "history.jsonl")
-
-    def run_generate(
-        self,
-        today,
-        rest_days=None,
-        carryover=False,
-        completed_this_week=0,
-        args=(),
-    ):
-        preferences = {"frequency_per_week": 4}
-        if rest_days is not None:
-            preferences["rest_days"] = rest_days
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.config_file = os.path.join(tmp.name, "config.yaml")
+        self.ledger_file = os.path.join(tmp.name, "data", "sets.jsonl")
         with open(self.config_file, "w") as f:
-            yaml.safe_dump({"preferences": preferences}, f)
-
-        fixed = _fixed_datetime(today)
-        anthropic_client = mock.MagicMock()
-        anthropic_client.messages.create.return_value.content = [
-            mock.MagicMock(text="Workout: Push Day\n---\nMAIN WORKOUT\n- Push-ups")
-        ]
-        self.report = mock.MagicMock()
-        self.create_task = mock.MagicMock()
-        self.messages_create = anthropic_client.messages.create
-
-        patches = [
-            mock.patch.object(cli, "datetime", fixed),
-            mock.patch("workout_planner.planner.datetime", fixed),
-            mock.patch("workout_planner.planner.Anthropic", return_value=anthropic_client),
-            mock.patch("workout_planner.task_checker.getRateLimitedGoogleService"),
-            mock.patch.object(cli, "report_workout_to_tactical", self.report),
-            mock.patch.object(
-                TaskChecker, "check_previous_day_workout", return_value=not carryover
+            yaml.safe_dump(
+                {"preferences": {"frequency_per_week": 4, "rest_days": ["sunday"]}}, f
+            )
+        self.api = FakeTasks()
+        for p in (
+            mock.patch(
+                "workout_planner.task_checker.getRateLimitedGoogleService",
+                return_value=self.api,
             ),
-            mock.patch.object(
-                TaskChecker,
-                "count_completed_workouts_this_week",
-                return_value=completed_this_week,
-            ),
-            mock.patch.object(TaskChecker, "create_workout_task", self.create_task),
-        ]
-        for p in patches:
-            p.start()
+            mock.patch.object(cli, "report_to_tactical"),
+        ):
+            patched = p.start()
             self.addCleanup(p.stop)
+        self.report = patched
 
-        return CliRunner().invoke(
-            cli.cli,
-            [
-                "--config-file", self.config_file,
-                "--history-file", self.history_file,
-                "--claude-api-key-file", self.api_key_file,
-                "generate",
-                *args,
-            ],
+    def run_cli(self, now, *args, ok=True):
+        fixed = type("FixedDatetime", (datetime,), {"now": classmethod(lambda c: now)})
+        self.report.reset_mock()
+        with mock.patch.object(cli, "datetime", fixed):
+            result = CliRunner().invoke(
+                cli.cli,
+                ["--config-file", self.config_file, "--ledger-file", self.ledger_file, *args],
+            )
+        self.assertEqual(result.exit_code == 0, ok, result.output)
+        return result.output
+
+    def reports(self):
+        return {call.args[2]: call.args[3] for call in self.report.call_args_list}
+
+    def test_publish_complete_and_credit(self):
+        self.run_cli(MONDAY, "generate")
+        self.assertEqual(len(self.api.items), 1)
+        self.assertNotIn("Muscle Volume", self.reports())
+
+        # 9 pm is already the next day in UTC for US time zones
+        self.api.complete(self.api.items[0], MONDAY.replace(hour=21))
+        self.run_cli(TUESDAY, "generate")
+        self.assertEqual(self.reports()["Heart Care"], {"Planned workout": 2})
+        self.assertEqual(self.reports()["Muscle Volume"]["Back sets"], 1)
+        self.assertEqual(self.reports()["Muscle Volume"]["Shoulders sets"], 0)
+        self.assertEqual(len(self.api.items), 2)
+        self.assertNotIn("Back", self.api.items[1]["title"])
+        self.assertIn("Single-arm row: 4 sets @ 45 lb", self.run_cli(TUESDAY, "history"))
+
+    def test_dry_run_changes_nothing(self):
+        self.api.complete(
+            self.api.add(MONDAY, "- Goblet squat | 45 lb | sets: 4"), MONDAY
         )
-
-    def prompt(self):
-        self.messages_create.assert_called_once()
-        return self.messages_create.call_args.kwargs["messages"][0]["content"]
-
-    def test_sunday_rest_day_dry_run_makes_no_api_call(self):
-        result = self.run_generate(SUNDAY, rest_days=["sunday"], args=["--dry-run"])
-        self.assertEqual(result.exit_code, 0, result.output)
-        self.assertIn("Today is a rest day (Sunday)", result.output)
-        self.messages_create.assert_not_called()
-        self.create_task.assert_not_called()
+        output = self.run_cli(TUESDAY, "generate", "--dry-run")
+        self.assertIn("legs 4/6", output)
+        self.assertIn("Would create this task", output)
+        self.assertEqual(self.api.writes, 0)
+        self.assertFalse(os.path.exists(self.ledger_file))
         self.report.assert_not_called()
 
-    def test_sunday_rest_day_still_reports_saturday(self):
-        result = self.run_generate(SUNDAY, rest_days=["sunday"])
-        self.assertEqual(result.exit_code, 0, result.output)
-        self.report.assert_called_once()
-        self.assertEqual(self.report.call_args.args[1].date(), SATURDAY.date())
-        self.messages_create.assert_not_called()
-        self.create_task.assert_not_called()
+    def test_skipped_task_is_refreshed_even_after_migration(self):
+        self.run_cli(MONDAY, "generate")
+        # ats-task-migrator recreates overdue tasks under a new id
+        self.api.items[0]["id"] = "migrated"
+        self.run_cli(TUESDAY, "generate")
+        self.assertEqual(len(self.api.items), 1)
+        self.assertEqual(self.api.items[0]["due"][:10], "2026-11-24")
+        self.assertEqual(self.reports()["Heart Care"], {"Planned workout": 1})
 
-    def test_rest_day_message_wins_over_carryover(self):
-        result = self.run_generate(SUNDAY, rest_days=["sunday"], carryover=True)
-        self.assertEqual(result.exit_code, 0, result.output)
-        self.assertIn("Today is a rest day", result.output)
-        self.assertNotIn("Carryover workout detected", result.output)
+    def test_refresh_replans_around_other_training(self):
+        self.run_cli(MONDAY, "generate")
+        extra = self.api.add(MONDAY, "- Single-arm row | 45 lb | sets: 4")
+        self.api.complete(extra, MONDAY)
+        self.run_cli(TUESDAY, "generate")
+        self.assertNotIn("Single-arm row", self.api.items[0]["notes"])
 
-    def test_monday_does_not_report_rest_sunday(self):
-        result = self.run_generate(MONDAY, rest_days=["sunday"])
-        self.assertEqual(result.exit_code, 0, result.output)
-        self.report.assert_not_called()
-        self.assertIn("Yesterday (Sunday) was a rest day", result.output)
-        prompt = self.prompt()
-        self.assertIn("Yesterday was a scheduled rest day.", prompt)
-        self.assertNotIn("Completed - Good job!", prompt)
-        self.assertIn("7. The user does not train on: Sunday.", prompt)
-        self.create_task.assert_called_once()
+    def test_edited_open_task_keeps_its_text(self):
+        self.run_cli(MONDAY, "generate")
+        edited = self.api.items[0]["notes"].replace("sets: 4", "sets: 2", 1)
+        self.api.items[0]["notes"] = edited
+        self.assertIn("Keeping the open workout", self.run_cli(TUESDAY, "generate"))
+        self.assertEqual(self.api.items[0]["notes"], edited)
+        self.assertEqual(self.api.items[0]["due"][:10], "2026-11-24")
 
-    def test_forced_status_overrides_rest_day_skip(self):
-        result = self.run_generate(
-            MONDAY, rest_days=["sunday"], args=["--force-yesterday-completed", "True"]
-        )
-        self.assertEqual(result.exit_code, 0, result.output)
-        self.report.assert_called_once()
-        _, date, completed, _ = self.report.call_args.args
-        self.assertEqual(date.date(), SUNDAY.date())
-        self.assertTrue(completed)
-        prompt = self.prompt()
-        self.assertIn("Completed - Good job! Consider progression.", prompt)
-        self.assertNotIn("scheduled rest day", prompt)
+    def test_postponed_task_is_untouched(self):
+        self.api.add(MONDAY + timedelta(days=3))
+        self.assertIn("postponed to 2026-11-26", self.run_cli(MONDAY, "generate"))
+        self.assertEqual(self.api.writes, 0)
 
-    def test_saturday_on_track_counts_only_training_days(self):
-        # 2 done + Saturday is 3 < 4. The old 7 - weekday() math counted Sunday
-        # too and called this on track.
-        result = self.run_generate(
-            SATURDAY, rest_days=["sunday"], carryover=True, completed_this_week=2
-        )
-        self.assertEqual(result.exit_code, 0, result.output)
-        _, _, completed, on_track = self.report.call_args.args
-        self.assertFalse(completed)
-        self.assertFalse(on_track)
+    def test_late_edit_corrects_the_ledger_once(self):
+        task = self.api.add(MONDAY, "- Goblet squat | 45 lb | sets: 4 | last-set reps:")
+        self.api.complete(task, MONDAY)
+        self.run_cli(TUESDAY, "generate")
+        task["notes"] = "- Goblet squat | 45 lb | sets: 3 | last-set reps: 12"
+        self.run_cli(TUESDAY, "generate")
+        self.run_cli(TUESDAY, "generate")
+        with open(self.ledger_file) as f:
+            logged = [e for e in map(json.loads, f) if e["type"] == "session"]
+        self.assertEqual([e["sets"][0]["sets"] for e in logged], [4, 3])
+        self.assertIn("legs 3/6", self.run_cli(TUESDAY, "history"))
 
-    def test_unset_rest_days_keeps_old_behavior(self):
-        result = self.run_generate(MONDAY)
-        self.assertEqual(result.exit_code, 0, result.output)
-        self.report.assert_called_once()
-        self.assertEqual(self.report.call_args.args[1].date(), SUNDAY.date())
-        prompt = self.prompt()
-        self.assertIn("Completed - Good job! Consider progression.", prompt)
-        self.assertIn(
-            "6. If yesterday was missed, don't overcompensate - stay consistent\n\nOUTPUT FORMAT",
-            prompt,
-        )
-        self.assertNotIn("does not train on", prompt)
+    def test_no_second_workout_on_the_same_day(self):
+        self.run_cli(MONDAY, "generate")
+        self.api.complete(self.api.items[0], MONDAY.replace(hour=7))
+        output = self.run_cli(MONDAY.replace(hour=9), "generate")
+        self.assertIn("Already trained today", output)
+        self.assertEqual(len(self.api.items), 1)
 
-    def test_unset_rest_days_saturday_on_track_unchanged(self):
-        # Without rest days, Saturday and Sunday both remain: 2 + 2 >= 4.
-        result = self.run_generate(SATURDAY, carryover=True, completed_this_week=2)
-        self.assertEqual(result.exit_code, 0, result.output)
-        _, _, _, on_track = self.report.call_args.args
-        self.assertTrue(on_track)
+    def test_rest_day(self):
+        self.assertIn("rest day (Sunday)", self.run_cli(SUNDAY, "generate"))
+        self.assertIn("Heart Care", self.reports())
+        self.run_cli(MONDAY, "generate")
+        self.assertEqual(self.reports(), {})
 
-    def test_bad_rest_days_fails_before_reporting(self):
-        result = self.run_generate(MONDAY, rest_days=["sundy"])
-        self.assertEqual(result.exit_code, 1)
-        self.assertIn("Unknown rest day 'sundy'", result.output)
-        self.report.assert_not_called()
-        self.messages_create.assert_not_called()
-
-    def test_weekly_target_met_skips_api_call(self):
-        result = self.run_generate(MONDAY, completed_this_week=4)
-        self.assertEqual(result.exit_code, 0, result.output)
-        self.assertIn("Weekly workout target reached", result.output)
-        self.messages_create.assert_not_called()
-        self.create_task.assert_not_called()
+    def test_api_error_fails_without_publishing(self):
+        self.api.error = RuntimeError("503")
+        self.assertIn("503", self.run_cli(MONDAY, "generate", ok=False))
+        self.assertEqual(self.api.items, [])
 
 
 if __name__ == "__main__":

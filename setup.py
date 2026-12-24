@@ -3,11 +3,11 @@ from setuptools import setup, find_packages
 setup(
     name="workout-planner",
     version="0.0.1",
-    packages=find_packages(),
+    packages=find_packages(exclude=["tests"]),
+    package_data={"workout_planner": ["default_volume.yaml"]},
     install_requires=[
         "click",
         "pyyaml",
-        "anthropic",
         "easy-google-auth",
         "grpcio",
     ],

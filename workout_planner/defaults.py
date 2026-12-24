@@ -5,8 +5,7 @@ class WorkoutPlannerDefaults(object):
     """Default configuration values for workout planner."""
 
     CONFIG_FILE = os.path.expanduser("~/configs/workout-config.yaml")
-    HISTORY_FILE = os.path.expanduser("~/data/workout/history.jsonl")
-    CLAUDE_API_KEY_FILE = os.path.expanduser("~/secrets/claude/api_key.txt")
+    LEDGER_FILE = os.path.expanduser("~/data/workout/sets.jsonl")
 
     # Task-tools defaults (must match task-tools package exactly)
     TASK_SECRETS_FILE = os.path.expanduser("~/secrets/google/client_secrets.json")

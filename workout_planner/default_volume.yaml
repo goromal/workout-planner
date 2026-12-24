@@ -1,0 +1,86 @@
+# Defaults for the weekly set ledger. A `volume` section in workout-config.yaml
+# overrides individual settings; an `exercises` section there replaces this list.
+
+volume:
+  # Starting weekly sets per muscle group
+  targets:
+    back: 8
+    core: 8
+    chest: 6
+    shoulders: 6
+    arms: 6
+    legs: 6
+  # After two consecutive Monday-Sunday weeks on target, a group's target grows
+  target_step: 2
+  target_max: 12
+  session_sets: 15
+  # Fewer groups per session leaves fresh ones for the next day
+  session_groups: 3
+  exercise_sets: 4
+  group_session_sets: 6
+
+# credits:  how much one set counts toward each group. A group with credit 1 is
+#           trained directly and then rests for a day.
+# reps:     [bottom, top]. Logging the top moves the exercise up.
+# load:     starting pounds; omit for bodyweight. Grows by load_step to load_max.
+# harder:   exercise that replaces this one once it can't get any heavier.
+# reserve:  good reps to leave at the end of each set, if not the usual 1-3.
+exercises:
+  - name: Single-arm row
+    credits: {back: 1, arms: 0.5}
+    reps: [10, 15]
+    load: 45
+  - name: Dumbbell pullover
+    credits: {back: 1, chest: 0.5}
+    reps: [10, 15]
+    load: 35
+  - name: Rollout
+    credits: {core: 1}
+    reps: [8, 20]
+    harder: Paused rollout
+  - name: Paused rollout
+    credits: {core: 1}
+    reps: [6, 15]
+  - name: Dead bug (each side)
+    credits: {core: 1}
+    reps: [10, 20]
+  - name: Handle pushup
+    credits: {chest: 1, shoulders: 0.5, arms: 0.5}
+    reps: [10, 20]
+    harder: Feet-elevated handle pushup
+  - name: Feet-elevated handle pushup
+    credits: {chest: 1, shoulders: 0.5, arms: 0.5}
+    reps: [8, 20]
+  - name: One-arm floor press
+    credits: {chest: 1, arms: 0.5}
+    reps: [8, 15]
+    load: 45
+  - name: One-arm shoulder press
+    credits: {shoulders: 1, arms: 0.5}
+    reps: [8, 15]
+    load: 35
+  - name: Lateral raise
+    credits: {shoulders: 1}
+    reps: [12, 20]
+    load: 20
+  - name: Bicep curl
+    credits: {arms: 1}
+    reps: [8, 15]
+    load: 30
+  - name: Overhead triceps extension
+    credits: {arms: 1}
+    reps: [10, 15]
+    load: 25
+  - name: Goblet squat
+    credits: {legs: 1}
+    reps: [10, 20]
+    load: 45
+  - name: Single-leg Romanian deadlift
+    credits: {legs: 1}
+    reps: [10, 15]
+    load: 35
+    reserve: 3
+  - name: Reverse lunge
+    credits: {legs: 1}
+    reps: [10, 15]
+    load: 35
