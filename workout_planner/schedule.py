@@ -1,5 +1,8 @@
 """Rest-day helpers. Weekdays are indexed like datetime.weekday() (Monday = 0)."""
 
+from datetime import timedelta
+
+
 WEEKDAYS = [
     "monday",
     "tuesday",
@@ -46,3 +49,12 @@ def is_rest_day(date, rest_days):
 def training_days_remaining(today, rest_days):
     """Count non-rest days from today through Sunday, including today."""
     return sum(1 for day in range(today.weekday(), 7) if day not in rest_days)
+
+
+def next_training_day(date, rest_days):
+    """First non-rest day after date, or None if every day is a rest day."""
+    for offset in range(1, 8):
+        day = date + timedelta(days=offset)
+        if not is_rest_day(day, rest_days):
+            return day
+    return None

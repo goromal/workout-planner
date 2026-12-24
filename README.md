@@ -11,10 +11,13 @@ the groups furthest behind as Google Tasks. No LLM or API key is involved.
    `~/data/workout/sets.jsonl`.
 2. Reports yesterday to the tactical server: "Planned workout" under Heart Care,
    and one row per muscle group under Muscle Volume. A group gets full credit at
-   its 7-day target and partial credit from half of it.
+   its 7-day target and partial credit from half of it. A logged workout also gives
+   full credit for Strength training, and for Back exercises if it had back or
+   core sets.
 3. Picks exercises for up to three groups that are furthest below target,
    skipping groups trained yesterday or today.
-4. Creates today's task, or refreshes the open one if you skipped it.
+4. Creates today's task, or refreshes the open one if you skipped it. On
+   a rest day, an open workout moves to the next training day instead.
 
 ## Logging a workout
 

@@ -125,7 +125,10 @@ class TestGenerate(unittest.TestCase):
         # 9 pm is already the next day in UTC for US time zones
         self.api.complete(self.api.items[0], MONDAY.replace(hour=21))
         self.run_cli(TUESDAY, "generate")
-        self.assertEqual(self.reports()["Heart Care"], {"Planned workout": 2})
+        self.assertEqual(
+            self.reports()["Heart Care"], {"Planned workout": 2, "Strength training": 2}
+        )
+        self.assertEqual(self.reports()["Back Care"], {"Back exercises": 2})
         self.assertEqual(self.reports()["Muscle Volume"]["Back sets"], 1)
         self.assertEqual(self.reports()["Muscle Volume"]["Shoulders sets"], 0)
         self.assertEqual(len(self.api.items), 2)
@@ -196,6 +199,26 @@ class TestGenerate(unittest.TestCase):
         self.assertIn("Heart Care", self.reports())
         self.run_cli(MONDAY, "generate")
         self.assertEqual(self.reports(), {})
+
+    def test_rest_day_moves_open_workouts_to_the_next_training_day(self):
+        saturday = SUNDAY - timedelta(days=1)
+        self.run_cli(saturday, "generate")
+        notes = self.api.items[0]["notes"]
+        self.api.writes = 0
+        self.assertIn("moves to 2026-11-23", self.run_cli(SUNDAY, "generate", "--dry-run"))
+        self.assertEqual(self.api.writes, 0)
+        self.run_cli(SUNDAY, "generate")
+        self.assertEqual(self.api.items[0]["due"][:10], "2026-11-23")
+        self.assertEqual(self.api.items[0]["notes"], notes)
+        self.assertIn("refreshed", self.run_cli(MONDAY, "generate"))
+        self.assertEqual(len(self.api.items), 1)
+
+    def test_rest_day_workout_without_back_or_core(self):
+        task = self.api.add(SUNDAY, "- Goblet squat | 45 lb | sets: 4")
+        self.api.complete(task, SUNDAY.replace(hour=12))
+        self.run_cli(MONDAY, "generate")
+        self.assertEqual(self.reports()["Heart Care"], {"Strength training": 2})
+        self.assertNotIn("Back Care", self.reports())
 
     def test_api_error_fails_without_publishing(self):
         self.api.error = RuntimeError("503")

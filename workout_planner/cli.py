@@ -12,6 +12,7 @@ from workout_planner.defaults import WorkoutPlannerDefaults as WPD
 from workout_planner.ledger import Ledger
 from workout_planner.schedule import (
     is_rest_day,
+    next_training_day,
     parse_rest_days,
     training_days_remaining,
 )
@@ -105,6 +106,27 @@ def volume_levels(sessions, settings, day):
         f"{group.capitalize()} sets": volume.credit_level(totals[group], targets[group])
         for group in targets
     }
+
+
+def trained_day_levels(sessions, day):
+    """
+    Daily Log questions a workout answers, as {survey: {question: level}}.
+
+    Only full credit is reported, and tactical keeps the higher result, so days
+    without a workout are still scored by the form.
+    """
+    trained = [s for s in sessions if s["date"] == day.isoformat()]
+    if not trained:
+        return {}
+    levels = {"Heart Care": {"Strength training": 2}}
+    if any(
+        entry["sets"] and entry["credits"].get(group, 0) >= 1
+        for session in trained
+        for entry in session["sets"]
+        for group in ("back", "core")
+    ):
+        levels["Back Care"] = {"Back exercises": 2}
+    return levels
 
 
 def print_progress(sessions, settings, day):
@@ -202,6 +224,7 @@ def generate(ctx: click.Context, dry_run, tactical_port):
 
     An open task that was edited or postponed keeps its contents. Nothing is
     published on rest days, after a workout today, or when no group needs work.
+    On a rest day, open workouts move to the next training day.
     """
     try:
         config = load_config(ctx.obj["config_file"])
@@ -216,10 +239,10 @@ def generate(ctx: click.Context, dry_run, tactical_port):
         sessions = ledger.sessions
         print_progress(sessions, settings, today)
 
-        reports = {}
+        reports = trained_day_levels(sessions, yesterday)
         if not is_rest_day(yesterday, rest_days):
             level = planned_workout_level(config, sessions, settings, yesterday, rest_days)
-            reports["Heart Care"] = {"Planned workout": level}
+            reports.setdefault("Heart Care", {})["Planned workout"] = level
         # Volume rows start once the first set is logged
         if any(s["sets"] and s["date"] <= yesterday.isoformat() for s in sessions):
             reports["Muscle Volume"] = volume_levels(sessions, settings, yesterday)
@@ -231,6 +254,13 @@ def generate(ctx: click.Context, dry_run, tactical_port):
 
         if is_rest_day(today, rest_days):
             print(f"Today is a rest day ({today.strftime('%A')}). No workout published.")
+            # Otherwise ats-task-migrator would move open workouts onto today
+            resume = next_training_day(today, rest_days)
+            for task in task_checker.open_workouts(today) if resume else []:
+                if task["due"][:10] <= today.isoformat():
+                    print(f"Open workout moves to {resume}: {task['title']}")
+                    if not dry_run:
+                        task_checker.update_workout_task(task["id"], resume)
             return
         if any(session["date"] == today.isoformat() for session in sessions):
             print("Already trained today. No workout published.")
